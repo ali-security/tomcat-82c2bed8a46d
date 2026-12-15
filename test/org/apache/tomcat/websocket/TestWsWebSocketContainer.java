@@ -106,6 +106,47 @@ public class TestWsWebSocketContainer extends WsWebSocketContainerBaseTest {
     }
 
 
+    /*
+     * If the connection can not be established after the session has been created, the session has to be closed so
+     * that the end point instance and the encoders are released.
+     */
+    @Test
+    public void testConnectToServerEndpointFrameCreationFails() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        ctx.addApplicationListener(TesterEchoServer.Config.class.getName());
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMapping("/", "default");
+
+        tomcat.start();
+
+        WsWebSocketContainer wsContainer = (WsWebSocketContainer) ContainerProvider.getWebSocketContainer();
+        TesterInstanceManager instanceManager = new TesterInstanceManager();
+        wsContainer.setInstanceManager(instanceManager);
+        // An invalid text message buffer size means that the frame used to process the WebSocket protocol for the new
+        // connection can not be created
+        wsContainer.setDefaultMaxTextMessageBufferSize(-1);
+        ClientEndpointConfig clientEndpointConfig =
+                ClientEndpointConfig.Builder.create().encoders(List.of(TestWsSession.TesterEncoder.class)).build();
+
+        try {
+            wsContainer.connectToServer(TesterProgrammaticEndpoint.class, clientEndpointConfig,
+                    new URI("ws://" + getHostName() + ":" + getPort() + TesterEchoServer.Config.PATH_ASYNC));
+            Assert.fail("The connection should not have been established");
+        } catch (IllegalArgumentException expected) {
+            // Expected
+        } finally {
+            wsContainer.destroy();
+        }
+
+        // The end point instance and the encoder were created and both have to be released
+        Assert.assertEquals(2, instanceManager.getCreatedCount());
+        List<Object> liveInstances = instanceManager.getLiveInstances();
+        Assert.assertTrue("Instances not released: " + liveInstances, liveInstances.isEmpty());
+    }
+
+
     @Test(expected = DeploymentException.class)
     public void testConnectToServerEndpointInvalidScheme() throws Exception {
         Tomcat tomcat = getTomcatInstance();
